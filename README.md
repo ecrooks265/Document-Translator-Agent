@@ -56,4 +56,3 @@ To see services:
 # Indexing Algorithm Comparison
 ![system architecture diagram](./system-architecture-diagram.png)
 (illustrated w/ https://draw.io/)
-As you can see in the above captures, HNSW performed faster than IVF_PQ when indexing and embedding all 30 PDF documents using 'indexing.py'.
