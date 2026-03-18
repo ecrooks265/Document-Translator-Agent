@@ -1,6 +1,6 @@
 [![Review Assignment Due Date](https://classroom.github.com/assets/deadline-readme-button-22041afd0340ce965d47ae6ef1cefeee28c7c493a6346c4f15d667ab976d596c.svg)](https://classroom.github.com/a/H1My89Vo)
 
-## *Author AndrewID's: dtimbroo, ecrooks*
+## *Authors: Dylan Timbrook, Evan Crooks*
 # Overview:
 A Project designed to implement document translation and conversation through in Google Cloud environment using ...  
 - Streamlit : Frontend UI for uploading/indexing documents, and asking questions.
