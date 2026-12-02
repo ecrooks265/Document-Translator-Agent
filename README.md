@@ -8,8 +8,39 @@ A Project designed to implement document translation and conversation through in
   - embeds and indexes documents using HNSW algorithm with COSINE similarity
   - implements thread_ids for session memory
   - utilizes Gemini 2.5 and google's embeddings-model-001
-- Translator Service : Adapted from [Harsh-4870's](https://github.com/harsh4870/Docker-NLP) NLP, serving as an API endpoint for langgraph to use as MCP tool
+- Translator Service : Adapted from [Harsh-4870's](https://github.com/harsh4870/Docker-NLP) NLP, serving as an API endpoint for langgraph to use as MCP tool (see [Docker-NLP/README.md](Docker-NLP/README.md))
 - Milvus : Data Collection Store to store indexed documents
+- **Document Translator skill** ([skills/document-translator](skills/document-translator/SKILL.md)) : a standalone, format-preserving document translator that Claude (or any agent) can use without the cloud stack
+
+# Document Translator Skill
+`skills/document-translator/` packages whole-document translation as an [Agent Skill](https://docs.claude.com/en/docs/agents-and-tools/agent-skills/overview): a `SKILL.md` with the workflow plus Python scripts that do the parts a language model shouldn't (parsing files, protecting code/URLs, validating, re-assembling).
+
+| Formats | What is kept |
+|---|---|
+| `.docx` `.pptx` `.xlsx` | styles, bold/italic/link runs, tables, headers/footers, footnotes, speaker notes, images, formulas |
+| `.md` `.html` `.txt` | code blocks, inline code, link targets, math, markup, scripts |
+| `.srt` `.vtt` | numbering, timings, styling tags |
+| `.pdf` (incl. two-column papers, OCR for scans) | headings/paragraphs/lists, re-typeset to `.docx`/`.pdf`/`.html`/`.md` |
+
+```bash
+cd skills/document-translator
+pip install -r requirements.txt
+python3 scripts/extract.py paper.pdf -o work/paper.json --target Spanish      # 1. segments + protected spans
+python3 scripts/segtool.py next work/paper.json                               # 2. batch to translate (JSON)
+python3 scripts/segtool.py apply work/paper.json batch.json                   #    store + validate translations
+python3 scripts/check.py work/paper.json                                      # 3. QA (tokens, numbers, glossary)
+python3 scripts/rebuild.py work/paper.json paper.es.docx [--bilingual]        # 4. write the translated file
+```
+
+Also: glossaries and do-not-translate terms, translation memory, XLIFF/CSV export for human translators, bilingual side-by-side output, reference lists left untouched, optional machine translation (`mt.py --engine deepl|google|libre|argos|mcp`, where `mcp` uses this repo's translator service), and chrF scoring (`score.py`).
+To install it in the Claude app, zip the `document-translator` folder (the folder itself at the root of the zip) and upload it under *Customize → Skills → + → Create skill → Upload a skill* ([help article](https://support.claude.com/en/articles/12512180-use-skills-in-claude)). For Claude Code, copy the folder to `~/.claude/skills/document-translator/`.
+
+Tests: `cd skills/document-translator && pip install pytest && python3 -m pytest tests`
+
+# Configuration
+All secrets and endpoints come from environment variables. Copy [.env.example](.env.example) to `.env` (git-ignored) and fill it in. Nothing should be hard-coded in source files.
+
+> **Security note:** an earlier commit of `indexing.py` contained a Google API key. Removing it from the file does not remove it from git history, so that key must be **revoked** in the Google Cloud console and replaced.
 
 
 # Milvus GKE
@@ -24,6 +55,7 @@ To see services:
 1. Translator Service (navigate to Dockerfile directory first)  
 - To stop a running container: `docker stop brave_leakey ` where brave_leakey is the container name (list containers with `docker ps`)  
 - Deploy: ``` gcloud run deploy translator-service   --source .   --platform managed   --region us-east1   --allow-unauthenticated   --port 8080 ```  
+- Optional: `--set-env-vars MCP_TRANSPORT=http` serves streamable HTTP at `/mcp` (default is SSE at `/sse`); set `GOOGLE_TRANSLATE_API_KEY` to use the official Cloud Translation API instead of the unofficial `googletrans` client  
 2. Langgraph (navigate to Dockerfile directory first)  
 - Build Image ```gcloud builds submit --tag us-central1-docker.pkg.dev/$(gcloud config get-value project)/final-proj/langgraph-backend .```
 - Deploy ```gcloud run deploy langgraph-backend    --image us-central1-docker.pkg.dev/cmu-gen-ai/final-proj/langgraph-backend    --region us-central1    --memory 4Gi    --cpu 2    --cpu-boost    --port 8000    --env-vars-file .env    --allow-unauthenticated```
@@ -31,6 +63,17 @@ To see services:
 - set the env var BACKEND_URL to match Langgraph Service URL` BACKEND_URL=$(gcloud run services describe langgraph-backend --format='value(status.url)' --region us-central1) `  
 - Build image ```gcloud builds submit --tag us-central1-docker.pkg.dev/cmu-gen-ai/final-proj/streamlit-frontend . ```  
 - Deploy ``` gcloud run deploy streamlit-frontend   --image us-central1-docker.pkg.dev/cmu-gen-ai/final-proj/streamlit-frontend   --region us-central1   --set-env-vars "BACKEND_URL=$BACKEND_URL"   --allow-unauthenticated ```
+
+# Tests
+- LangGraph backend (offline, Milvus and Gemini are faked): `cd langgraph && pip install -r requirements.txt pytest anyio && PYTHONPATH=src pytest tests` (the integration test runs only when `GOOGLE_API_KEY` and a reachable `MILVUS_URI` are set)
+- Document translator skill: see above
+
+# Recent Changes
+- Agent: retrieval uses the latest *user* question (not the tool output), happens once per question, and the final formatting step now receives the retrieved context and the list of allowed sources, so references can only cite papers that were actually retrieved (addresses limitation 1 below)
+- Uploaded PDFs are indexed once (deduplicated in Streamlit and per thread in the backend) instead of on every message; scanned PDFs with no text are skipped with a warning
+- Translator service: language names are matched case-insensitively with aliases and codes (e.g. "Haitian Creole", "Farsi", "zh-TW" now work), new `translate_batch`, `detect_language`, `list_languages` tools, optional Cloud Translation backend, `/health`, streamable-HTTP transport; unused NLP examples removed
+- Backend errors no longer return stack traces to clients; requests without a `thread_id` get a fresh one instead of a shared "default-session"
+- Hard-coded API key and Milvus/translator addresses replaced by environment variables (`.env.example`)
 
 # Assessment and Limitations  
 1. the ReAcT pipeline we implemented tends to result in unintended attributions in referencing sources. Gemini appears to inject its' own sources, or improperly attribute irrelevant sources when there is a lack of data in the data store. Having a larger, robust data store coupled with improved prompt engineering would mitigate this issue

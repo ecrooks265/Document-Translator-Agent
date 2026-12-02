@@ -9,12 +9,21 @@ from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 # --- CONFIGURATION ---
-MILVUS_URI = "http://34.69.55.112:19530" 
-os.environ["GOOGLE_API_KEY"] = "AIzaSyAVHuzK6-oeRgl158dUhBMK9nqrSAAVFGI"
+# Secrets and endpoints come from the environment (or a local .env file),
+# never from source code. See .env.example at the repo root.
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+MILVUS_URI = os.getenv("MILVUS_URI", "http://localhost:19530")
+if not os.getenv("GOOGLE_API_KEY"):
+    raise SystemExit("GOOGLE_API_KEY is not set. Export it or add it to .env.")
 
 #Change name of DB
-DIMENSION = 1536  # gemini-embedding-001 dimension
-EMB_MODEL = "models/embedding-001"
+DIMENSION = 1536  # output_dimensionality requested from gemini-embedding-001 below
+EMB_MODEL = "models/gemini-embedding-001"
 
 FILENAMES_WITH_URLS = {"https://link.springer.com/book/10.1007/978-3-319-19551-3": "AI1.pdf", 
                        "https://www.sciencedirect.com/science/article/pii/S0952197622005711/": "AI2.pdf",
@@ -51,7 +60,7 @@ FILENAMES_WITH_URLS = {"https://link.springer.com/book/10.1007/978-3-319-19551-3
 
 
 # Initialize Embedding Model and Milvus Client
-embeddings_model = GoogleGenerativeAIEmbeddings(model="models/gemini-embedding-001", output_dimensionality=1536)
+embeddings_model = GoogleGenerativeAIEmbeddings(model=EMB_MODEL, output_dimensionality=DIMENSION)
 client = MilvusClient(uri=MILVUS_URI)
 
 print("Setup Complete. Connected to Milvus.")

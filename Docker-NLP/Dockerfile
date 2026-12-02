@@ -1,13 +1,14 @@
 FROM python:3.12-slim
 
 WORKDIR /app
+ENV PYTHONUNBUFFERED=1
 
-# Swapping googletrans for googletrans-py to fix dependency conflicts
-RUN pip install --no-cache-dir googletrans-py fastmcp uvicorn
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-COPY *.py ./
+COPY app.py language_mapping.py ./
 
-# Cloud Run uses 8080 by default
+# Cloud Run uses 8080 by default. Set MCP_TRANSPORT=http to serve streamable HTTP at /mcp.
 EXPOSE 8080
 
 CMD ["python", "app.py"]

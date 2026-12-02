@@ -3,9 +3,13 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from sse_starlette.sse import EventSourceResponse
 from langchain_core.messages import messages_to_dict
+import logging
 import traceback
+import uuid
 
 from agent.graph import build_graph
+
+logger = logging.getLogger("langgraph-backend")
 
 app = FastAPI(title="LangGraph Stateful API", version="0.1.0")
 
@@ -26,8 +30,9 @@ async def invoke(payload: Dict[str, Any]) -> JSONResponse:
         config = payload.get("config", {})
 
         if not config or "configurable" not in config or "thread_id" not in config["configurable"]:
-            # Fallback for testing, though your app.py should always send one
-            config = {"configurable": {"thread_id": "default-session"}}
+            # Never share a fixed thread between callers: that would leak one
+            # user's conversation (and uploaded papers) into another's.
+            config = {"configurable": {"thread_id": str(uuid.uuid4())}}
 
         # The checkpointer uses the thread_id to load previous history automatically
         result = await GRAPH.ainvoke(user_input, config=config)
@@ -39,17 +44,19 @@ async def invoke(payload: Dict[str, Any]) -> JSONResponse:
         })
 
     except Exception as e:
-        error_trace = traceback.format_exc()
-        print(f"BACKEND CRASH:\n{error_trace}") 
+        # Log the full traceback server-side only; don't leak internals to clients.
+        logger.error("BACKEND CRASH:\n%s", traceback.format_exc())
         return JSONResponse(
             status_code=500,
-            content={"detail": str(e), "traceback": error_trace}
+            content={"detail": f"{type(e).__name__}: {e}"}
         )
 
 @app.post("/stream")
 async def stream(payload: Dict[str, Any]):
     user_input = payload.get("input", {})
-    config = payload.get("config", {"configurable": {"thread_id": "default-session"}})
+    config = payload.get("config") or {}
+    if "thread_id" not in config.get("configurable", {}):
+        config = {"configurable": {"thread_id": str(uuid.uuid4())}}
 
     async def event_gen():
         try:
