@@ -17,7 +17,7 @@ Two pages, picked in the sidebar:
 | `BACKEND_URL` | Ask about papers | `https://langgraph-backend-xxxx.run.app` |
 | `GOOGLE_API_KEY` | Translate (Gemini engine) | secret |
 | `TRANSLATOR_URL` | Translate (MCP engine) | `https://translator-service-xxxx.run.app/sse` |
-| `TRANSLATE_MODEL` | Gemini model (default `gemini-2.5-flash`) | `gemini-2.5-pro` |
+| `TRANSLATE_MODEL` | Gemini model (default `gemini-3.8-flash`) | `gemini-3.5-flash-lite` |
 | `TRANSLATE_MAX_WORDS` | Ask for confirmation above this size (default 60000) | `100000` |
 
 The Translate page shows only the engines whose variables are set.

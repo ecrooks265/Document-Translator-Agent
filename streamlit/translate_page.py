@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import streamlit as st
@@ -25,9 +27,11 @@ from doctr import formats, pipeline  # noqa: E402
 from doctr.batching import NAME_BY_CODE  # noqa: E402
 from doctr.glossary import load_glossary  # noqa: E402
 from doctr.langs import LANGUAGES  # noqa: E402
+from doctr.tokens import ANY_GROUP_TAG_RE  # noqa: E402
 from doctr.workfile import final_text, pending, translatable  # noqa: E402
 
-GEMINI_MODEL = os.getenv("TRANSLATE_MODEL", os.getenv("LLM_MODEL", "gemini-2.5-flash"))
+# gemini-2.5-* is limited to projects that already used it; new keys need a current model
+GEMINI_MODEL = os.getenv("TRANSLATE_MODEL", "gemini-3.8-flash")
 MAX_WORDS = int(os.getenv("TRANSLATE_MAX_WORDS", "60000"))
 INPUT_TYPES = ["docx", "pptx", "xlsx", "pdf", "md", "txt", "html", "htm", "srt", "vtt"]
 MIME = {
@@ -52,15 +56,35 @@ def available_engines() -> dict:
     return engines
 
 
+def call_with_backoff(call, *, attempts: int = 4, sleep=time.sleep):
+    """Retry a Gemini call on per-minute rate limits (free tier); fail clearly on daily quota."""
+    for attempt in range(attempts):
+        try:
+            return call()
+        except Exception as e:  # google.genai.errors.ClientError carries the HTTP status in str(e)
+            msg = str(e)
+            if "429" not in msg and "RESOURCE_EXHAUSTED" not in msg:
+                raise
+            if "PerDay" in msg or "per day" in msg.lower():
+                raise RuntimeError(
+                    f"The daily quota for {GEMINI_MODEL} is used up (free tier). Set TRANSLATE_MODEL="
+                    "gemini-3.5-flash-lite or wait until the quota resets at midnight Pacific.") from e
+            if attempt == attempts - 1:
+                raise
+            m = re.search(r"retry(?:Delay)?[^0-9]{0,20}(\d+(?:\.\d+)?)s", msg, re.I)
+            sleep(min(float(m.group(1)) + 1 if m else 20.0 * (attempt + 1), 65.0))
+
+
 def gemini_complete():
     from google import genai
     from google.genai import types
 
     client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
-    config = types.GenerateContentConfig(temperature=0.2, response_mime_type="application/json")
+    config = types.GenerateContentConfig(response_mime_type="application/json")
 
     def complete(prompt: str) -> str:
-        return client.models.generate_content(model=GEMINI_MODEL, contents=prompt, config=config).text or ""
+        return call_with_backoff(lambda: client.models.generate_content(
+            model=GEMINI_MODEL, contents=prompt, config=config).text or "")
 
     return complete
 
@@ -75,6 +99,11 @@ def run_translation(work: dict, engine: str, progress) -> dict:
 
 
 # ------------------------------------------------------------------------- ui
+
+def _plain(text: str) -> str:
+    """Hide the <gN> formatting-group markers in the on-screen preview."""
+    return ANY_GROUP_TAG_RE.sub("", text)
+
 
 def _save_upload(upload) -> Path:
     digest = hashlib.sha256(upload.getvalue()).hexdigest()[:16]
@@ -224,7 +253,7 @@ def _translate(src: Path, name: str, target: str, out_fmt: str, engine: str, bil
         "failed": outcome["failed"],
         "notes": notes_out,
         "warnings": [w for w in errors if "not translated" not in w] + warnings,
-        "preview": [(s["kind"], final_text(s, use_source=True), final_text(s))
+        "preview": [(s["kind"], _plain(final_text(s, use_source=True)), _plain(final_text(s)))
                     for s in translatable(work)][:60],
         "pending": len(pending(work)),
         "target_name": NAME_BY_CODE.get(work["target_lang"], target),

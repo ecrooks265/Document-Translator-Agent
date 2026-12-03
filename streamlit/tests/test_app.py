@@ -60,3 +60,26 @@ def test_translate_flow_with_fake_engine(tmp_path, name, out_fmt, ext):
     assert r["file_name"].endswith(".es" + ext) and r["translated"] == r["total"] and not r["failed"]
     assert at.success[0].value.startswith("Translated")
     assert len(r["data"]) > 1000
+
+
+def test_backoff_retries_minute_limit_and_explains_daily_quota():
+    import translate_page as tp
+    calls, waits = [], []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED. Please retry in 7.5s. GenerateRequestsPerMinute")
+        return "ok"
+    assert tp.call_with_backoff(flaky, sleep=waits.append) == "ok"
+    assert waits == [8.5, 8.5]
+
+    def daily():
+        raise RuntimeError("429 RESOURCE_EXHAUSTED quota GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+    with pytest.raises(RuntimeError, match="daily quota"):
+        tp.call_with_backoff(daily, sleep=waits.append)
+
+    def other():
+        raise ValueError("400 bad request")
+    with pytest.raises(ValueError):
+        tp.call_with_backoff(other, sleep=waits.append)

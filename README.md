@@ -13,6 +13,13 @@ A Project designed to implement document translation and conversation through in
 - **Document Translator skill** ([skills/document-translator](skills/document-translator/SKILL.md)) : a standalone, format-preserving document translator that Claude (or any agent) can use without the cloud stack
 
 # Document Translator Skill
+
+**Demo (26 s):** translating a Word report into Spanish in the Streamlit app, then the original and the translation side by side in Word.
+
+[![Translate-a-document demo: English and Spanish Word documents side by side](screenshots/translate-demo.png)](Demo-Translate-Docx.mp4)
+
+[▶ Watch Demo-Translate-Docx.mp4](Demo-Translate-Docx.mp4) · Try it yourself: [examples/README.md](examples/README.md)
+
 `skills/document-translator/` packages whole-document translation as an [Agent Skill](https://docs.claude.com/en/docs/agents-and-tools/agent-skills/overview): a `SKILL.md` with the workflow plus Python scripts that do the parts a language model shouldn't (parsing files, protecting code/URLs, validating, re-assembling).
 
 | Formats | What is kept |
