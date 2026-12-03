@@ -1,20 +1,51 @@
-# 4 - Streamlit Application
+# Streamlit Frontend
 
-1. This repository contains the code for a streamlit applicaion, communicating with LangGraph RAG Backend, and containerize the frontend application.
-2. Before using it, update your LANGGRAPH_API_BASE environment variable in the format: `http://35.224.251.70:80`.
-3. Make sure your Google Cloud account has the Artifact Registry Admin and Storage Admin roles. Also, enable the `Artifact Registry API`.
-4. To run this code on GKE, upload the entire folder (streamlit) to your Google Cloud CLI environment.
-5. In your Google Cloud CLI, navigate to the streamlit/ directory.
-6. Authenticate your Google Cloud CLI account by running `gcloud auth login` and follow the prompts.
-7. Authenticate Docker with Artifact registry by running `gcloud auth configure-docker` and follow the prompts.
-8. In the Google Cloud CLI, build and push your Docker image using the following command (and note the ending period) `gcloud builds submit --tag gcr.io/yourGoogleProjectID/streamlit-app:1.0 .`
-9. From the Google Cloud UI, navigate to the Artifact registry and locate your image (with the exact tag/version).
-10. Click `Deploy to GKE` to deploy your image to GKE. 
-11. Use a proper deployment name that doesn't include spaces or special characters.
-12. Use the default namespace for the deployment.
-13. Select User-managed nodes for the deployment.
-14. In the "Container Details" section, add an environment variable named `LANGGRAPH_API_BASE` with your LangGraph Service IP and port (e.g., `http://38.222.251.80:80`)
-15. In the Expose section, configure the port mapping to map port `80` to target port `8080`.
-16. If deployed successfully, the deployment should display a green checkmark. 
-17. In your web browser, navigate to your streamlit app service IP and Port. 
-18. If your LangGraph Service IP address changes, delete the Streamlit app service first, then the Streamlit app deployment, and redeploy the application starting from Step 9.
+Two pages, picked in the sidebar:
+
+- **Ask about papers** – chat with the LangGraph RAG backend about uploaded PDFs, in any language.
+- **Translate a document** – upload a Word, PowerPoint, Excel, PDF, Markdown, HTML, text or subtitle
+  file, pick a language and download the translated file with its formatting kept. Uses the
+  [document-translator skill](../skills/document-translator/SKILL.md) for file handling and either
+  **Gemini** (best quality) or the repo's **translator MCP service** for the translation itself.
+  Options: output format, bilingual output, style notes, terms to keep, glossary upload, reference
+  lists, OCR for scanned PDFs. A quality-check summary and a preview table are shown with the result.
+
+## Environment variables
+
+| Variable | Used by | Example |
+|---|---|---|
+| `BACKEND_URL` | Ask about papers | `https://langgraph-backend-xxxx.run.app` |
+| `GOOGLE_API_KEY` | Translate (Gemini engine) | secret |
+| `TRANSLATOR_URL` | Translate (MCP engine) | `https://translator-service-xxxx.run.app/sse` |
+| `TRANSLATE_MODEL` | Gemini model (default `gemini-2.5-flash`) | `gemini-2.5-pro` |
+| `TRANSLATE_MAX_WORDS` | Ask for confirmation above this size (default 60000) | `100000` |
+
+The Translate page shows only the engines whose variables are set.
+
+## Run locally
+
+```bash
+pip install -r streamlit/requirements.txt
+cd streamlit && streamlit run app.py
+```
+
+## Build and deploy (Cloud Run)
+
+The image is built from the **repository root** so the skill code can be copied in:
+
+```bash
+gcloud builds submit --config streamlit/cloudbuild.yaml .
+gcloud run deploy streamlit-frontend \
+  --image us-central1-docker.pkg.dev/$(gcloud config get-value project)/final-proj/streamlit-frontend \
+  --region us-central1 --memory 2Gi --allow-unauthenticated \
+  --set-env-vars "BACKEND_URL=$BACKEND_URL,TRANSLATOR_URL=$TRANSLATOR_URL" \
+  --set-secrets "GOOGLE_API_KEY=google-api-key:latest"
+```
+
+Locally with Docker: `docker build -f streamlit/Dockerfile -t streamlit-frontend .` (from the repo root).
+
+## Tests
+
+```bash
+pip install pytest && python -m pytest streamlit/tests
+```

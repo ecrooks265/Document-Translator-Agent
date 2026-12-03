@@ -20,7 +20,7 @@ from doctr import workfile  # noqa: E402
 from doctr.glossary import contains  # noqa: E402
 from doctr.langs import is_cjk  # noqa: E402
 from doctr.tokens import strip_markup  # noqa: E402
-from segtool import validate  # noqa: E402
+from doctr.batching import validate  # noqa: E402
 
 NUM_RE = re.compile(r"\d+(?:[.,   ]\d+)*")
 

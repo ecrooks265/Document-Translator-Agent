@@ -1,0 +1,10 @@
+# Run from the repository root:
+#   gcloud builds submit --config streamlit/cloudbuild.yaml .
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "streamlit/Dockerfile", "-t", "${_IMAGE}", "."]
+images: ["${_IMAGE}"]
+substitutions:
+  _IMAGE: us-central1-docker.pkg.dev/${PROJECT_ID}/final-proj/streamlit-frontend
+options:
+  dynamic_substitutions: true

@@ -23,14 +23,14 @@ import re
 import sys
 import urllib.error
 import urllib.request
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from doctr import workfile  # noqa: E402
 from doctr.glossary import dnt_in  # noqa: E402
-from doctr.tokens import GROUP_RE, TOKEN_RE, join_groups, split_groups  # noqa: E402
-from segtool import apply_translations, validate  # noqa: E402
+from doctr.batching import apply_translations, validate  # noqa: E402
+from doctr.tokens import join_groups, split_groups  # noqa: E402
 
 DNT_BASE = 9000  # temporary token numbers for do-not-translate terms
 
@@ -234,31 +234,25 @@ def protect_dnt(text: str, terms: List[str]) -> (str, Dict[str, str]):
     return text, mapping
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("work")
-    ap.add_argument("--engine", required=True, choices=sorted(ENGINES))
-    ap.add_argument("--limit", type=int, default=0, help="only translate this many segments")
-    ap.add_argument("--dry-run", action="store_true", help="show volume, translate nothing")
-    args = ap.parse_args()
-
-    work = workfile.load(args.work)
-    target = work.get("target_lang") or sys.exit("Set the target first: segtool.py config WORK --target …")
+def machine_translate(work: dict, engine: str, limit: int = 0,
+                      progress: Optional[Callable[[int, int], None]] = None) -> Tuple[int, List[str]]:
+    """Translate pending segments with ``engine``; returns (applied, ids_left_pending)."""
+    target = work.get("target_lang")
+    if not target:
+        raise ValueError("Set the target language first")
     pend, seen = [], set()
     for s in workfile.pending(work):
         if s["text"] not in seen:
             seen.add(s["text"])
             pend.append(s)
-    if args.limit:
-        pend = pend[: args.limit]
-    chars = sum(len(s["text"]) for s in pend)
-    print(f"{len(pend)} unique pending segments, {chars} characters -> {target} via {args.engine}")
-    if args.dry_run or not pend:
-        return
+    if limit:
+        pend = pend[:limit]
+    if not pend:
+        return 0, []
 
-    fn, markup = ENGINES[args.engine]
+    fn, markup = ENGINES[engine]
     dnt = work.get("do_not_translate") or []
-    # Build request strings. Engines without markup support get each <gN> group separately.
+    # Engines without markup support get each <gN> group as a separate string.
     requests, plan = [], []
     for s in pend:
         text, dmap = protect_dnt(s["text"], dnt_in(s["text"], dnt))
@@ -271,7 +265,13 @@ def main() -> None:
             plan.append((s, dmap, list(range(len(requests), len(requests) + n))))
             requests += parts
 
-    results = fn(requests, target, work.get("source_lang"))
+    results: List[str] = []
+    step = 50
+    for i in range(0, len(requests), step):
+        results += fn(requests[i:i + step], target, work.get("source_lang"))
+        if progress:
+            progress(min(i + step, len(requests)), len(requests))
+
     items, failed = {}, []
     for s, dmap, idxs in plan:
         if markup or len(idxs) == 1:
@@ -286,11 +286,30 @@ def main() -> None:
             failed.append(s["id"])
         else:
             items[s["id"]] = tr
-    applied, propagated, _ = apply_translations(work, items)
-    workfile.save(work, args.work)
-    print(f"applied {applied} (+{propagated} duplicates); {len(failed)} left pending because "
-          f"tokens/tags were damaged{': ' + ', '.join(failed[:20]) if failed else ''}")
+    applied, _, _ = apply_translations(work, items)
+    return applied, failed
 
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("work")
+    ap.add_argument("--engine", required=True, choices=sorted(ENGINES))
+    ap.add_argument("--limit", type=int, default=0, help="only translate this many segments")
+    ap.add_argument("--dry-run", action="store_true", help="show volume, translate nothing")
+    args = ap.parse_args()
+
+    work = workfile.load(args.work)
+    if not work.get("target_lang"):
+        sys.exit("Set the target first: segtool.py config WORK --target …")
+    pend = {s["text"] for s in workfile.pending(work)}
+    print(f"{len(pend)} unique pending segments, {sum(map(len, pend))} characters -> "
+          f"{work['target_lang']} via {args.engine}")
+    if args.dry_run or not pend:
+        return
+    applied, failed = machine_translate(work, args.engine, args.limit)
+    workfile.save(work, args.work)
+    print(f"applied {applied} (+ duplicates); {len(failed)} left pending because tokens/tags were "
+          f"damaged{': ' + ', '.join(failed[:20]) if failed else ''}")
 
 if __name__ == "__main__":
     main()

@@ -16,86 +16,20 @@ import argparse
 import csv
 import json
 import os
-import re
 import sys
-from collections import Counter
-from typing import Dict, List, Tuple
+from typing import Dict
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from doctr import workfile  # noqa: E402
-from doctr.glossary import dnt_in, load_glossary, terms_in  # noqa: E402
-from doctr.langs import LANGUAGES, resolve_language  # noqa: E402
-from doctr.tokens import ANY_GROUP_TAG_RE, GROUP_RE, tokens_in  # noqa: E402
+from doctr.batching import NAME_BY_CODE, apply_translations, next_batch, validate  # noqa: E402,F401
+from doctr.glossary import load_glossary  # noqa: E402
+from doctr.langs import resolve_language  # noqa: E402
 
-RULES = [
-    "Translate each segment's text into the target language; return JSON {id: translation}.",
-    "Keep every ⟦n⟧ token exactly once; you may move it to fit the target word order.",
-    "<gN>…</gN> pairs mark differently formatted text (bold, link…). Use every pair at least once and wrap the "
-    "translated words that should carry that formatting; reorder pairs, reuse a pair to split text around it, "
-    "or leave a pair empty if needed.",
-    "Keep Markdown/inline markup (**bold**, _italic_, [link text]) and line breaks (\\n) where they make sense.",
-    "Use the glossary terms given; leave do_not_translate terms, numbers, units and code unchanged.",
-    "Translate meaning, not word-for-word; keep the register of the source unless notes say otherwise.",
-    "Never add explanations, notes or quotes around the translation.",
-]
-NAME_BY_CODE = {v: k for k, v in LANGUAGES.items()}
 
 
 # ------------------------------------------------------------------ validation
-
-def validate(seg: dict, translation: str) -> List[str]:
-    errs = []
-    if not isinstance(translation, str) or not translation.strip():
-        return ["empty translation"]
-    src_tok, tr_tok = Counter(tokens_in(seg["text"])), Counter(tokens_in(translation))
-    if src_tok != tr_tok:
-        missing = sorted((src_tok - tr_tok).elements())
-        extra = sorted((tr_tok - src_tok).elements())
-        errs.append(f"tokens differ (missing {missing}, unexpected {extra})")
-    n = seg.get("groups", 1)
-    if n > 1:
-        opened = Counter(int(x) for x in re.findall(r"<g(\d+)>", translation))
-        closed = Counter(int(x) for x in re.findall(r"</g(\d+)>", translation))
-        paired = Counter(int(m.group(1)) for m in GROUP_RE.finditer(translation))
-        missing = [i for i in range(n) if not paired[i]]
-        unknown = sorted(i for i in opened | closed if i >= n)
-        if missing or unknown or opened != closed or opened != paired:
-            errs.append(f"group tags: every <g0>…</g{n-1}> pair must appear (repeats allowed); "
-                        f"missing {missing}, unknown {unknown}" + ("" if opened == closed == paired
-                                                                     else ", unbalanced/nested tags"))
-    elif ANY_GROUP_TAG_RE.search(translation):
-        errs.append("unexpected <gN> tags")
-    return errs
-
-
-def apply_translations(work: dict, items: Dict[str, str], force: bool = False) -> Tuple[int, int, List[str]]:
-    segs = workfile.by_id(work)
-    applied, propagated, problems = 0, 0, []
-    for sid, tr in items.items():
-        seg = segs.get(sid)
-        if seg is None:
-            problems.append(f"{sid}: unknown id")
-            continue
-        if not seg.get("translate", True):
-            continue
-        errs = validate(seg, tr)
-        if errs and not force:
-            problems.append(f"{sid}: REJECTED – {'; '.join(errs)}")
-            continue
-        if errs:
-            problems.append(f"{sid}: accepted with --force despite: {'; '.join(errs)}")
-        seg["translation"] = tr
-        applied += 1
-        # identical source text elsewhere gets the same translation
-        for other in work["segments"]:
-            if other is not seg and other.get("translate", True) and not other.get("translation") \
-                    and other["text"] == seg["text"] and other.get("protected") == seg.get("protected"):
-                other["translation"] = tr
-                propagated += 1
-    return applied, propagated, problems
-
 
 def _read_items(path: str) -> Dict[str, str]:
     raw = sys.stdin.read() if path == "-" else open(path, encoding="utf-8").read()
@@ -165,43 +99,11 @@ def cmd_config(work: dict, args) -> bool:
 def cmd_next(work: dict, args) -> None:
     if not work.get("target_lang"):
         raise SystemExit("No target language set. Run: segtool.py config WORK --target <language>")
-    pend = workfile.pending(work)
-    batch, seen, chars = [], set(), 0
-    for s in pend:
-        key = (s["text"], json.dumps(s.get("protected"), sort_keys=True))
-        if key in seen:
-            continue
-        if batch and (len(batch) >= args.n or chars + len(s["text"]) > args.max_chars):
-            break
-        seen.add(key)
-        batch.append(s)
-        chars += len(s["text"])
-    if not batch:
+    batch = next_batch(work, n=args.n, max_chars=args.max_chars, context=args.context)
+    if batch is None:
         print(json.dumps({"done": True, "message": "All segments are translated. Run check.py next."}))
         return
-    order = {s["id"]: i for i, s in enumerate(work["segments"])}
-    first = order[batch[0]["id"]]
-    context = [{"text": s["text"], "translation": s.get("translation")}
-               for s in work["segments"][max(0, first - args.context):first]
-               if s.get("translate", True)]
-    text_all = "\n".join(s["text"] for s in batch)
-    glossary = terms_in(text_all, work.get("glossary") or {})
-    dnt = dnt_in(text_all, work.get("do_not_translate") or [])
-    out = {
-        "target_lang": work["target_lang"],
-        "target_name": NAME_BY_CODE.get(work["target_lang"], work["target_lang"]),
-        "source_lang": work.get("source_lang"),
-        "document": work["source"]["name"],
-        "notes": work.get("notes") or "",
-        "rules": RULES,
-        "glossary": glossary,
-        "do_not_translate": dnt,
-        "context_before": context,
-        "segments": [{"id": s["id"], "kind": s["kind"], **({"level": s["level"]} if s.get("level") else {}),
-                      "text": s["text"]} for s in batch],
-        "remaining_after_this_batch": len({s["text"] for s in pend}) - len(batch),
-    }
-    print(json.dumps(out, ensure_ascii=False, indent=1))
+    print(json.dumps(batch, ensure_ascii=False, indent=1))
 
 
 def cmd_apply(work: dict, args) -> bool:

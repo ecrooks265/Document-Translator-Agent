@@ -3,7 +3,7 @@
 ## *Authors: Dylan Timbrook, Evan Crooks*
 # Overview:
 A Project designed to implement document translation and conversation through in Google Cloud environment using ...  
-- Streamlit : Frontend UI for uploading/indexing documents, and asking questions.
+- Streamlit : Frontend UI with two pages: uploading/indexing documents and asking questions, and **translating whole documents** (Word, PowerPoint, Excel, PDF, Markdown, HTML, subtitles) with their formatting kept (see [streamlit/ReadMe.md](streamlit/ReadMe.md))
 - Langgraph : Backend to build state graph, processes queries and returns responses. Uses ReAcT tool pattern
   - embeds and indexes documents using HNSW algorithm with COSINE similarity
   - implements thread_ids for session memory
@@ -32,6 +32,8 @@ python3 scripts/check.py work/paper.json                                      # 
 python3 scripts/rebuild.py work/paper.json paper.es.docx [--bilingual]        # 4. write the translated file
 ```
 
+The same code powers the Streamlit **Translate a document** page through `doctr.pipeline`, which runs a whole document through any LLM (`pipeline.llm_translator(complete_fn)`) with validation and automatic retries.
+
 Also: glossaries and do-not-translate terms, translation memory, XLIFF/CSV export for human translators, bilingual side-by-side output, reference lists left untouched, optional machine translation (`mt.py --engine deepl|google|libre|argos|mcp`, where `mcp` uses this repo's translator service), and chrF scoring (`score.py`).
 To install it in the Claude app, zip the `document-translator` folder (the folder itself at the root of the zip) and upload it under *Customize → Skills → + → Create skill → Upload a skill* ([help article](https://support.claude.com/en/articles/12512180-use-skills-in-claude)). For Claude Code, copy the folder to `~/.claude/skills/document-translator/`.
 
@@ -59,14 +61,16 @@ To see services:
 2. Langgraph (navigate to Dockerfile directory first)  
 - Build Image ```gcloud builds submit --tag us-central1-docker.pkg.dev/$(gcloud config get-value project)/final-proj/langgraph-backend .```
 - Deploy ```gcloud run deploy langgraph-backend    --image us-central1-docker.pkg.dev/cmu-gen-ai/final-proj/langgraph-backend    --region us-central1    --memory 4Gi    --cpu 2    --cpu-boost    --port 8000    --env-vars-file .env    --allow-unauthenticated```
-3. Streamlit Frontend (navigate to Dockerfile directory first)
+3. Streamlit Frontend (run from the **repository root**: the image also contains the document-translator skill)
 - set the env var BACKEND_URL to match Langgraph Service URL` BACKEND_URL=$(gcloud run services describe langgraph-backend --format='value(status.url)' --region us-central1) `  
-- Build image ```gcloud builds submit --tag us-central1-docker.pkg.dev/cmu-gen-ai/final-proj/streamlit-frontend . ```  
-- Deploy ``` gcloud run deploy streamlit-frontend   --image us-central1-docker.pkg.dev/cmu-gen-ai/final-proj/streamlit-frontend   --region us-central1   --set-env-vars "BACKEND_URL=$BACKEND_URL"   --allow-unauthenticated ```
+- (optional, for the Translate page) `TRANSLATOR_URL=$(gcloud run services describe translator-service --format='value(status.url)' --region us-east1)/sse` and a `google-api-key` secret in Secret Manager for Gemini
+- Build image ```gcloud builds submit --config streamlit/cloudbuild.yaml . ```  
+- Deploy ``` gcloud run deploy streamlit-frontend   --image us-central1-docker.pkg.dev/cmu-gen-ai/final-proj/streamlit-frontend   --region us-central1   --memory 2Gi   --set-env-vars "BACKEND_URL=$BACKEND_URL,TRANSLATOR_URL=$TRANSLATOR_URL"   --set-secrets "GOOGLE_API_KEY=google-api-key:latest"   --allow-unauthenticated ```  
 
 # Tests
 - LangGraph backend (offline, Milvus and Gemini are faked): `cd langgraph && pip install -r requirements.txt pytest anyio && PYTHONPATH=src pytest tests` (the integration test runs only when `GOOGLE_API_KEY` and a reachable `MILVUS_URI` are set)
 - Document translator skill: see above
+- Streamlit app (AppTest, fake translation engine): `pip install -r streamlit/requirements.txt pytest && python -m pytest streamlit/tests`
 
 # Recent Changes
 - Agent: retrieval uses the latest *user* question (not the tool output), happens once per question, and the final formatting step now receives the retrieved context and the list of allowed sources, so references can only cite papers that were actually retrieved (addresses limitation 1 below)
@@ -74,6 +78,8 @@ To see services:
 - Translator service: language names are matched case-insensitively with aliases and codes (e.g. "Haitian Creole", "Farsi", "zh-TW" now work), new `translate_batch`, `detect_language`, `list_languages` tools, optional Cloud Translation backend, `/health`, streamable-HTTP transport; unused NLP examples removed
 - Backend errors no longer return stack traces to clients; requests without a `thread_id` get a fresh one instead of a shared "default-session"
 - Hard-coded API key and Milvus/translator addresses replaced by environment variables (`.env.example`)
+
+- Streamlit: new **Translate a document** page (Gemini or translator-service engine, bilingual output, glossary, OCR, quality check, download); the image is now built from the repo root with `streamlit/cloudbuild.yaml`
 
 # Assessment and Limitations  
 1. the ReAcT pipeline we implemented tends to result in unintended attributions in referencing sources. Gemini appears to inject its' own sources, or improperly attribute irrelevant sources when there is a lack of data in the data store. Having a larger, robust data store coupled with improved prompt engineering would mitigate this issue

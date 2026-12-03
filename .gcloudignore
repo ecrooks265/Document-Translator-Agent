@@ -1,0 +1,18 @@
+#!include:.gitignore
+# Keep the build context small: only streamlit/ and the skill scripts are needed
+# when building from the repo root (streamlit/Dockerfile).
+.git
+.vscode
+data/
+screenshots/
+demo.mp4
+*.pdf
+*.png
+*.ipynb
+langgraph/
+Docker-NLP/
+skills/document-translator/tests/
+skills/document-translator/work/
+**/__pycache__/
+**/.pytest_cache/
+**/.env
