@@ -112,3 +112,6 @@ To see services:
 # Indexing Algorithm Comparison
 ![system architecture diagram](./system-architecture-diagram.png)
 (illustrated w/ https://draw.io/)
+
+# License
+MIT, see [LICENSE](LICENSE). The document-translator skill is also listed on [Agensi](https://www.agensi.io) as **format-preserving-translator**.

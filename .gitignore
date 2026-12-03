@@ -14,3 +14,6 @@ venv/
 # Skill scratch output
 skills/document-translator/work/
 *.segments.json
+
+# Packaged skill for marketplaces
+dist/

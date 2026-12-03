@@ -17,6 +17,11 @@ change, validation and reassembly.
 Scripts are in `scripts/` next to this file. Run them with `python3 <skill-dir>/scripts/<name>.py`.
 Install dependencies once if imports fail: `pip install -r <skill-dir>/requirements.txt`.
 
+**If this skill reached you as text rather than as a folder on disk** (some marketplaces load skills
+into the conversation), first write every file under `scripts/` and `requirements.txt` to a local
+folder with the same relative paths (`scripts/doctr/*.py` included), then run the commands from there.
+The scripts import each other, so they only work together.
+
 ## Workflow
 
 ### 1. Extract
